@@ -10,6 +10,7 @@ Only credentials are listed. An ordinary hidden file such as ``.gitignore`` or
 separate concern owned by ``infra.workspace.paths``.
 """
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -22,7 +23,19 @@ CREDENTIAL_DIRECTORIES = frozenset(
 
 #: Exact file names that hold credentials.
 CREDENTIAL_FILENAMES = frozenset(
-    {"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", ".netrc"}
+    {
+        "id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ed25519",
+        "credentials",
+        "credentials.toml",
+        ".netrc",
+        ".npmrc",
+        ".git-credentials",
+        ".pypirc",
+        ".envrc",
+    }
 )
 
 #: Suffixes that mark a file as key material.
@@ -37,6 +50,14 @@ CREDENTIAL_SUFFIXES = (
     ".env",
 )
 
+#: The channel vault stores one opaque reference per credential file.
+_CREDENTIAL_REF = re.compile(r"cred-[0-9a-f]{32}\.json")
+
+#: Path-component sequences whose location makes an ordinary name sensitive.
+_CREDENTIAL_PATHS = (
+    ("channels", "credentials"),
+    (".config", "gh", "hosts.yml"),
+)
 
 _HOST_PRIVATE_ROOTS: ContextVar[tuple[Path, ...]] = ContextVar(
     "cairn_host_private_roots", default=()
@@ -53,6 +74,13 @@ def protect_host_paths(roots: tuple[Path, ...]) -> Iterator[None]:
         _HOST_PRIVATE_ROOTS.reset(token)
 
 
+def _has_part_sequence(parts: tuple[str, ...], wanted: tuple[str, ...]) -> bool:
+    size = len(wanted)
+    return any(
+        parts[index : index + size] == wanted for index in range(len(parts) - size + 1)
+    )
+
+
 def is_credential_path(path: Path) -> bool:
     """Whether ``path`` names credential material.
 
@@ -63,10 +91,27 @@ def is_credential_path(path: Path) -> bool:
     """
     if any(path.is_relative_to(root) for root in _HOST_PRIVATE_ROOTS.get()):
         return True
-    if path.name.casefold() in CREDENTIAL_FILENAMES:
+
+    name = path.name.casefold()
+    if name in CREDENTIAL_FILENAMES:
         return True
-    if path.name.casefold() == ".env" or path.name.startswith(".env."):
+    if name == ".env" or name.startswith(".env."):
         return True
-    if any(path.name.endswith(suffix) for suffix in CREDENTIAL_SUFFIXES):
+    if any(name.endswith(suffix) for suffix in CREDENTIAL_SUFFIXES):
         return True
-    return any(part.casefold() in CREDENTIAL_DIRECTORIES for part in path.parts)
+    if _CREDENTIAL_REF.fullmatch(name):
+        return True
+
+    parts = tuple(part.casefold() for part in path.parts)
+    if any(_has_part_sequence(parts, sequence) for sequence in _CREDENTIAL_PATHS):
+        return True
+    if any(part in CREDENTIAL_DIRECTORIES for part in parts):
+        return True
+    # /proc/<pid>/environ holds the process environment, including secrets
+    # passed by systemd or the shell. Only the absolute procfs path counts.
+    return (
+        len(path.parts) >= 3
+        and path.parts[0] == path.anchor
+        and path.parts[1] == "proc"
+        and name == "environ"
+    )

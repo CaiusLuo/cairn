@@ -17,7 +17,7 @@ from cairn.development.service import (
     TaskRecoveryRequired,
 )
 from cairn.interfaces.web.auth import operator_request
-from cairn.interfaces.web.runtime import request_body
+from cairn.interfaces.web.runtime import UnsupportedMediaType, request_body
 
 
 class Controls(Protocol):
@@ -91,6 +91,10 @@ def management_routes(controls: Controls, token: str) -> list[Route]:
                 {"error": "task_not_continuable", "message": str(error)},
                 409,
                 headers=headers,
+            )
+        except UnsupportedMediaType:
+            return JSONResponse(
+                {"error": "unsupported_media_type"}, 415, headers=headers
             )
         except (ValueError, KeyError):
             return JSONResponse(

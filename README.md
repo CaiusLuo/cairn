@@ -141,6 +141,20 @@ limit). You can also connect through an SSH tunnel:
 ssh -N -L 8777:127.0.0.1:8777 YOUR_SERVER
 ```
 
+When a reverse proxy rewrites `Host` to the loopback listener, keep `Origin`
+consistent with it. Cairn accepts a browser write only from the request's own
+origin (or with the host bearer token); rewriting every Origin to
+`http://127.0.0.1:8777` makes a same-site attacker page indistinguishable from
+the real UI. Rewrite only the legitimate public origin and preserve the rest:
+
+```nginx
+set $cairn_origin $http_origin;
+if ($http_origin = "$scheme://$http_host") {
+    set $cairn_origin http://127.0.0.1:8777;
+}
+proxy_set_header Origin $cairn_origin;
+```
+
 To use the CLI, run this on the server from the configured workspace:
 
 ```sh
