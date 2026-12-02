@@ -32,7 +32,7 @@ from cairn.conversation.service import (
 from cairn.development.handoff import HandoffReviewConflict, HandoffReviewFailed
 from cairn.interfaces.web.auth import operator_request
 from cairn.interfaces.web.knowledge_sources import label_knowledge_sources
-from cairn.interfaces.web.runtime import request_body
+from cairn.interfaces.web.runtime import UnsupportedMediaType, request_body
 from cairn.knowledge.document_store import DocumentStore
 from cairn.shared.lifecycle import settle_owned
 
@@ -172,6 +172,10 @@ def conversation_routes(
         }
 
     async def handle(request: Request) -> JSONResponse:
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and not operator_request(
+            request, runtime_token
+        ):
+            return JSONResponse({"error": "invalid_origin"}, 403)
         try:
             if not workspace_ok(request):
                 return JSONResponse({"error": "workspace_mismatch"}, 409)
@@ -186,8 +190,6 @@ def conversation_routes(
                         return JSONResponse(
                             {"error": "method_not_allowed"}, status_code=405
                         )
-                    if not operator_request(request, runtime_token):
-                        return JSONResponse({"error": "invalid_origin"}, 403)
                     review_body = HandoffReview.model_validate(
                         await request_body(request)
                     )
@@ -391,8 +393,6 @@ def conversation_routes(
                         return JSONResponse(
                             {"error": "method_not_allowed"}, status_code=405
                         )
-                    if not operator_request(request, runtime_token):
-                        return JSONResponse({"error": "invalid_origin"}, 403)
                     review = RecoveryReview.model_validate(await request_body(request))
                     reconciled = service.reconcile(run_id, review.model_dump())
                     return JSONResponse(
@@ -492,6 +492,8 @@ def conversation_routes(
                 ],
                 headers={"Cache-Control": "no-store"},
             )
+        except UnsupportedMediaType:
+            return JSONResponse({"error": "unsupported_media_type"}, 415)
         except KeyError:
             return JSONResponse({"error": "conversation_or_run_not_found"}, 404)
         except ConversationBusy:

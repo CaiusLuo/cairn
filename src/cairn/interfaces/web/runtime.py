@@ -56,7 +56,16 @@ class RecoveryReview(BaseModel):
     note: str = Field(min_length=1, max_length=1024)
 
 
+class UnsupportedMediaType(ValueError):
+    """The request body is not the JSON media type these routes accept."""
+
+
 async def request_body(request: Request) -> Any:
+    content_type = (
+        request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    )
+    if content_type != "application/json":
+        raise UnsupportedMediaType("Runtime requests must use application/json")
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > 256 * 1024:
@@ -76,6 +85,10 @@ def task_routes(
         )
 
     async def handle(request: Request) -> JSONResponse:
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and not operator_request(
+            request, runtime_token
+        ):
+            return JSONResponse({"error": "invalid_origin"}, 403)
         try:
             requested = request.headers.get("X-Cairn-Workspace")
             if requested is not None and requested != workspace.resolve().as_uri():
@@ -112,8 +125,6 @@ def task_routes(
                 elif action == "cancel":
                     result = (await service.cancel(task_id)).model_dump(mode="json")
                 elif action == "reconcile":
-                    if not operator_request(request, runtime_token):
-                        return JSONResponse({"error": "invalid_origin"}, 403)
                     body_review = RecoveryReview.model_validate(
                         await request_body(request)
                     )
@@ -148,6 +159,8 @@ def task_routes(
             else:
                 result = service.inspect(task_id).model_dump(mode="json")
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        except UnsupportedMediaType:
+            return JSONResponse({"error": "unsupported_media_type"}, 415)
         except KeyError:
             return JSONResponse({"error": "task_not_found"}, 404)
         except TaskBusy as error:

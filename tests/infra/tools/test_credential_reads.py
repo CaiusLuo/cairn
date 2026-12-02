@@ -20,12 +20,22 @@ from cairn.agent.tools.files import EditFileTool, ReadFileTool
 from cairn.agent.tools.patch import PatchTool
 from cairn.agent.tools.write import WriteTool
 from cairn.agent.workspace.workspace import Workspace
+from cairn.shared.credential_paths import is_credential_path
+
+CREDENTIAL_REF = "cred-" + "a" * 32 + ".json"
 
 CREDENTIAL_LAYOUT = (
     (".ssh/id_rsa", "PRIVATE_KEY_BYTES\n"),
     (".env", "ENV_BYTES=1\n"),
     ("server.pem", "PEM_BYTES\n"),
     ("aws/credentials", "CREDENTIALS_BYTES\n"),
+    (".npmrc", "NPM_TOKEN_BYTES\n"),
+    (".git-credentials", "GIT_CREDENTIAL_BYTES\n"),
+    (".pypirc", "PYPIRC_PASSWORD_BYTES\n"),
+    (".envrc", "ENVRC_BYTES\n"),
+    (".cargo/credentials.toml", "CARGO_TOKEN_BYTES\n"),
+    (".config/gh/hosts.yml", "GH_OAUTH_TOKEN_BYTES\n"),
+    (f"channels/credentials/{CREDENTIAL_REF}", '{"secret": "VAULT_BYTES"}\n'),
 )
 
 
@@ -93,6 +103,21 @@ def test_an_ordinary_dotfile_is_still_readable(tmp_path: Path) -> None:
     result = _read(workspace, ".gitignore")
 
     assert result.stdout == "*.pyc\n"
+
+
+def test_credential_name_matching_ignores_case(tmp_path: Path) -> None:
+    assert is_credential_path(tmp_path / ".ENV")
+    assert is_credential_path(tmp_path / "server.PEM")
+
+
+def test_proc_environ_is_credential_material() -> None:
+    assert is_credential_path(Path("/proc/self/environ"))
+    assert is_credential_path(Path("/proc/1234/environ"))
+
+
+def test_similar_names_that_are_not_credentials_remain_readable(tmp_path: Path) -> None:
+    assert not is_credential_path(tmp_path / "hosts.yml")
+    assert not is_credential_path(tmp_path / "proc" / "environ")
 
 
 def test_edit_file_refuses_credential_content(tmp_path: Path) -> None:
