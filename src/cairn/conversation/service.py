@@ -50,6 +50,7 @@ from cairn.development.service import (
     TaskPaused,
     TaskService,
 )
+from cairn.integrations.search import MAX_WEB_SOURCES
 from cairn.knowledge.documents import MAX_KNOWLEDGE_SOURCES
 from cairn.shared.lifecycle import settle_owned
 
@@ -129,6 +130,7 @@ class RunLedger:
         self.turn_id: str | None = None
         self.open_tools = 0
         self.knowledge_sources: dict[str, dict[str, Any]] = {}
+        self.web_sources: dict[str, dict[str, Any]] = {}
         self.checkpoint_messages: int | None = None
         self._session_id = session_id
         self._on_event = on_event
@@ -195,6 +197,14 @@ class RunLedger:
                 if len(self.knowledge_sources) == MAX_KNOWLEDGE_SOURCES:
                     break
                 self.knowledge_sources.setdefault(reference["document_id"], reference)
+            for reference in (data or {}).get("web_sources", ()):
+                if len(self.web_sources) == MAX_WEB_SOURCES:
+                    break
+                if not isinstance(reference, dict):
+                    continue
+                url = reference.get("url")
+                if isinstance(url, str) and url:
+                    self.web_sources.setdefault(url, reference)
         elif kind == "turn_committed" and data is not None:
             count = data.get("checkpoint_messages")
             if type(count) is int and count > 0:
@@ -835,7 +845,11 @@ class ConversationService:
         return self.events(run_id, after)
 
     def history(
-        self, conversation_id: str, *, include_knowledge_sources: bool = False
+        self,
+        conversation_id: str,
+        *,
+        include_knowledge_sources: bool = False,
+        include_web_sources: bool = False,
     ) -> list[dict[str, Any]]:
         """Read the durable transcript without requiring a live Session.
 
@@ -876,19 +890,29 @@ class ConversationService:
                 ):
                     # A Run outside the latest Session cannot be placed
                     # against its transcript, so use the durable Run order.
-                    return self._run_fact_messages(runs, include_knowledge_sources)
-                if include_knowledge_sources:
+                    return self._run_fact_messages(
+                        runs, include_knowledge_sources, include_web_sources
+                    )
+                if include_knowledge_sources or include_web_sources:
                     for run in runs[first_latest_index:]:
-                        message = self._knowledge_message(messages, run)
-                        if message is not None:
+                        message = self._source_message(messages, run)
+                        if message is None:
+                            continue
+                        if include_knowledge_sources:
                             self._add_knowledge_sources(message, run)
+                        if include_web_sources:
+                            self._add_web_sources(message, run)
                 return [
                     *self._run_fact_messages(
-                        runs[:first_latest_index], include_knowledge_sources
+                        runs[:first_latest_index],
+                        include_knowledge_sources,
+                        include_web_sources,
                     ),
                     *messages,
                 ]
-        return self._run_fact_messages(runs, include_knowledge_sources)
+        return self._run_fact_messages(
+            runs, include_knowledge_sources, include_web_sources
+        )
 
     @staticmethod
     def _add_knowledge_sources(message: dict[str, Any], run: Run) -> None:
@@ -902,10 +926,24 @@ class ConversationService:
             message["knowledge"] = {"run_id": run.run_id, "references": refs}
 
     @staticmethod
-    def _knowledge_message(
+    def _add_web_sources(message: dict[str, Any], run: Run) -> None:
+        refs = run.metadata.get("web_sources")
+        if (
+            run.status is RunStatus.COMPLETED
+            and run.source is ConversationSource.WEB
+            and isinstance(refs, list)
+            and refs
+        ):
+            message["web"] = {"run_id": run.run_id, "sources": refs}
+
+    @staticmethod
+    def _source_message(
         messages: list[dict[str, Any]], run: Run
     ) -> dict[str, Any] | None:
-        offset = run.metadata.get("knowledge_message_offset")
+        offset = run.metadata.get("sources_message_offset")
+        if type(offset) is not int:
+            # Runs recorded before web sources kept only this older key.
+            offset = run.metadata.get("knowledge_message_offset")
         if type(offset) is not int or not 0 <= offset < len(messages):
             return None
         message = messages[offset]
@@ -919,7 +957,9 @@ class ConversationService:
 
     @staticmethod
     def _run_fact_messages(
-        runs: tuple[Run, ...], include_knowledge_sources: bool = False
+        runs: tuple[Run, ...],
+        include_knowledge_sources: bool = False,
+        include_web_sources: bool = False,
     ) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = []
         for run in runs:
@@ -929,6 +969,8 @@ class ConversationService:
                 reply: dict[str, Any] = {"role": "assistant", "content": run.result}
                 if include_knowledge_sources:
                     ConversationService._add_knowledge_sources(reply, run)
+                if include_web_sources:
+                    ConversationService._add_web_sources(reply, run)
                 messages.append(reply)
         return messages
 
@@ -1434,18 +1476,22 @@ class ConversationService:
             )
             ledger.flush_preview()
             evidence = self._evidence(ledger)
-            if ledger.knowledge_sources and result:
+            if result and (ledger.knowledge_sources or ledger.web_sources):
                 current = self.store.get_run(run_id)
                 assert current is not None
-                evidence["metadata"] = {
-                    **current.metadata,
-                    "knowledge_sources": list(ledger.knowledge_sources.values()),
-                    "knowledge_message_offset": (
-                        ledger.checkpoint_messages - 1
-                        if ledger.checkpoint_messages is not None
-                        else None
-                    ),
-                }
+                offset = (
+                    ledger.checkpoint_messages - 1
+                    if ledger.checkpoint_messages is not None
+                    else None
+                )
+                metadata = {**current.metadata, "sources_message_offset": offset}
+                if ledger.knowledge_sources:
+                    metadata["knowledge_sources"] = list(
+                        ledger.knowledge_sources.values()
+                    )
+                if ledger.web_sources:
+                    metadata["web_sources"] = list(ledger.web_sources.values())
+                evidence["metadata"] = metadata
             self.store.update_run(
                 run_id,
                 status=RunStatus.COMPLETED,

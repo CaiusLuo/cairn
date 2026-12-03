@@ -161,12 +161,25 @@ export type KnowledgeCard = {
   sources: KnowledgeSource[];
 };
 
+export type WebSource = {
+  url: string;
+  title: string;
+  snippet?: string;
+  published_at?: string;
+};
+
+export type WebCard = {
+  run_id: string;
+  sources: WebSource[];
+};
+
 export type Message = {
   role: string;
   content?: string | null;
   tool_call_id?: string | null;
   tool_calls?: { id: string; name: string }[] | null;
   knowledge?: KnowledgeCard;
+  web?: WebCard;
 };
 
 export type ExecutionEvent = {

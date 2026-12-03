@@ -82,6 +82,35 @@ _KNOWLEDGE_INTS = {
 
 
 @dataclass(frozen=True, slots=True)
+class SearchConfig:
+    """Opt-in public web search and page reading through Tavily."""
+
+    enabled: bool = False
+    provider: str = "tavily"
+    # Names the host environment variable holding the provider key. The value
+    # itself is never stored in this file or returned to a client.
+    api_key_env: str = "TAVILY_API_KEY"
+    base_url: str = "https://api.tavily.com"
+    timeout_seconds: float = 15.0
+    max_results: int = 8
+    max_read_chars: int = 12_000
+    max_calls_per_turn: int = 6
+    cache_ttl_seconds: int = 1_800
+
+
+DEFAULT_SEARCH = SearchConfig()
+_SEARCH_BOOLS = frozenset({"enabled"})
+_SEARCH_STRINGS = frozenset({"provider", "api_key_env", "base_url"})
+_SEARCH_INTS = {
+    "max_results": (1, 10),
+    "max_read_chars": (500, 200_000),
+    "max_calls_per_turn": (1, 20),
+    "cache_ttl_seconds": (0, 86_400),
+}
+_SEARCH_FLOATS = {"timeout_seconds": (1.0, 120.0)}
+
+
+@dataclass(frozen=True, slots=True)
 class ReviewConfig:
     enabled: bool = False
     time: str = "20:30"
@@ -130,6 +159,7 @@ class ServerConfig:
     services: Services = field(default_factory=Services)
     review: ReviewConfig = field(default_factory=ReviewConfig)
     knowledge: KnowledgeConfig = field(default_factory=KnowledgeConfig)
+    search: SearchConfig = field(default_factory=SearchConfig)
     logging: Logging = field(default_factory=Logging)
 
     @property
@@ -222,12 +252,13 @@ def parse_server_config(
         "services",
         "review",
         "knowledge",
+        "search",
         "logging",
     }
     if set(data) - sections or any(not isinstance(v, dict) for v in data.values()):
         raise ValueError(
             "Expected only [server], [database], [budget], [services], "
-            "[review], [knowledge], [logging]"
+            "[review], [knowledge], [search], [logging]"
         )
     server_fields = {
         "workspace",
@@ -249,6 +280,7 @@ def parse_server_config(
         "services": {f.name for f in fields(Services)},
         "review": {f.name for f in fields(ReviewConfig)},
         "knowledge": {f.name for f in fields(KnowledgeConfig)},
+        "search": {f.name for f in fields(SearchConfig)},
         "logging": {f.name for f in fields(Logging)},
     }
     for section, names in allowed.items():
@@ -465,11 +497,65 @@ def parse_server_config(
             "knowledge.embedding_key_env must be an environment variable name"
         )
     knowledge = KnowledgeConfig(**knowledge_group)
+    search_group = dict(data.get("search", {}))
+    for key in allowed["search"]:
+        env = os.environ.get("CAIRN_SEARCH_" + key.upper())
+        if env is None:
+            continue
+        if key in _SEARCH_BOOLS:
+            search_group[key] = _boolean(env)
+        elif key in _SEARCH_INTS:
+            try:
+                search_group[key] = int(env)
+            except ValueError:
+                raise ValueError(f"search.{key} must be an integer") from None
+        elif key in _SEARCH_FLOATS:
+            try:
+                search_group[key] = float(env)
+            except ValueError:
+                raise ValueError(f"search.{key} must be a number") from None
+        else:
+            search_group[key] = env
+    for key in allowed["search"]:
+        search_group.setdefault(key, getattr(DEFAULT_SEARCH, key))
+    for key in _SEARCH_BOOLS:
+        if type(search_group[key]) is not bool:
+            raise ValueError(f"search.{key} must be boolean")
+    for key in _SEARCH_STRINGS:
+        value = search_group[key]
+        if not isinstance(value, str):
+            raise ValueError(f"search.{key} must be a string")
+        search_group[key] = value.strip()
+    for key, (low, high) in _SEARCH_INTS.items():
+        value = search_group[key]
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(
+                f"search.{key} must be an integer between {low} and {high}"
+            )
+    for key, (minimum, maximum) in _SEARCH_FLOATS.items():
+        value = search_group[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(
+                f"search.{key} must be a number between {minimum:g} and {maximum:g}"
+            )
+        if not minimum <= float(value) <= maximum:
+            raise ValueError(
+                f"search.{key} must be a number between {minimum:g} and {maximum:g}"
+            )
+        search_group[key] = float(value)
+    if search_group["provider"] != "tavily":
+        raise ValueError("search.provider must be tavily")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", search_group["api_key_env"]):
+        raise ValueError("search.api_key_env must be an environment variable name")
+    if not search_group["base_url"].startswith(("http://", "https://")):
+        raise ValueError("search.base_url must be an HTTP(S) URL")
+    search = SearchConfig(**search_group)
     return ServerConfig(
         config_file=chosen,
         **values,
         budget=RunBudget(**budget),
         review=review,
         knowledge=knowledge,
+        search=search,
         **groups,
     )

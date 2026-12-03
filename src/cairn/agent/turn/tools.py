@@ -517,7 +517,9 @@ async def execute_tool_call(
                     else ""
                 ),
                 trusted_message_id=(
-                    trusted_message_id if tool_call.name.startswith("schedule_") else ""
+                    trusted_message_id
+                    if tool_call.name.startswith(("schedule_", "web_"))
+                    else ""
                 ),
             ),
         )

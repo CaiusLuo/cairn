@@ -21,6 +21,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from cairn.agent.turn.events import Event, SessionEvent
+from cairn.integrations.search import MAX_WEB_SOURCES
 from cairn.knowledge.documents import MAX_KNOWLEDGE_SOURCES, DocumentReference
 from cairn.shared.redaction import redact_value
 
@@ -187,6 +188,7 @@ def project_event(
     *,
     sensitive_values: tuple[str, ...] = (),
     include_knowledge_sources: bool = False,
+    include_web_sources: bool = False,
 ) -> dict[str, Any]:
     """Return the public diagnostic fields for one Runtime event."""
     if event.type == "tool_call":
@@ -204,6 +206,16 @@ def project_event(
         references = _knowledge_references(event.data.get("stdout"))
         if references:
             data["knowledge_sources"] = references
+
+    if (
+        include_web_sources
+        and event.type == "tool_result"
+        and event.data.get("tool") in {"web_search", "web_read"}
+        and event.data.get("exit_code") == 0
+    ):
+        citations = _web_references(event.data.get("tool"), event.data.get("stdout"))
+        if citations:
+            data["web_sources"] = citations
 
     if event.type == "agent_finish":
         content = event.data.get("content")
@@ -246,6 +258,64 @@ def _knowledge_references(stdout: object) -> list[dict[str, str | int]]:
         {"document_id": ref.document_id, "chunk_id": ref.chunk_id}
         for ref in references.values()
     ]
+
+
+WEB_STDOUT_MAX_CHARS = 1_048_576
+
+
+def _web_references(tool: object, stdout: object) -> list[dict[str, str]]:
+    """Keep citeable URL metadata, never page text, from a web tool result."""
+    if not isinstance(stdout, str) or len(stdout) > WEB_STDOUT_MAX_CHARS:
+        return []
+    try:
+        payload = json.loads(stdout)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(payload, dict) or payload.get("status") != "ok":
+        return []
+    if tool == "web_read":
+        url = _web_url(payload.get("url"))
+        if not url:
+            return []
+        return [{"url": url, "title": _web_text(payload.get("title"), 300) or url}]
+    if tool != "web_search":
+        return []
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return []
+    references: list[dict[str, str]] = []
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+        url = _web_url(result.get("url"))
+        if not url or any(reference["url"] == url for reference in references):
+            continue
+        reference = {
+            "url": url,
+            "title": _web_text(result.get("title"), 300) or url,
+        }
+        snippet = _web_text(result.get("snippet"), 400)
+        if snippet:
+            reference["snippet"] = snippet
+        published_at = _web_text(result.get("published_at"), 64)
+        if published_at:
+            reference["published_at"] = published_at
+        references.append(reference)
+        if len(references) == MAX_WEB_SOURCES:
+            break
+    return references
+
+
+def _web_url(value: object) -> str:
+    if not isinstance(value, str) or len(value) > 2048:
+        return ""
+    return value if value.startswith(("http://", "https://")) else ""
+
+
+def _web_text(value: object, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.replace("\x00", "").strip()[:limit]
 
 
 def _selected_fields(

@@ -81,7 +81,11 @@ def apply_channel_tool_scope(agent: Agent, task: RuntimeTask) -> None:
     if owner_principal(principal):
         return
     for schema in agent.tools.schemas():
-        agent.tools.unregister_tool(schema["function"]["name"])
+        name = schema["function"]["name"]
+        # Public search is read-only, uses no private data and is host-enabled
+        # for every admitted sender; everything else stays owner-only.
+        if name not in {"web_search", "web_read"}:
+            agent.tools.unregister_tool(name)
 
 
 class ServiceExecution:
@@ -559,6 +563,8 @@ class ServiceExecution:
                         "schedule_manage",
                         "read_skill",
                         "read_skill_resource",
+                        "web_search",
+                        "web_read",
                     }:
                         agent.tools.unregister_tool(name)
                 agent.after_tools = development.after_tools
@@ -706,6 +712,9 @@ class ServiceExecution:
                         task.mode == "conversation"
                         and task.source == "web"
                         and owner_principal(task.channel_principal)
+                    ),
+                    include_web_sources=(
+                        task.mode == "conversation" and task.source == "web"
                     ),
                 ),
             )

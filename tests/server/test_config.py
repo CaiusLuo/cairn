@@ -59,6 +59,14 @@ def test_precedence_paths_and_budget_do_not_depend_on_cwd(
         "[knowledge]\nocr_dpi = 50",
         "[knowledge]\nocr_max_seconds = 0",
         "[knowledge]\nunknown_option = true",
+        '[search]\nenabled = "yes"',
+        '[search]\nprovider = "exa"',
+        '[search]\napi_key_env = "bad name"',
+        '[search]\nbase_url = "ftp://example.invalid"',
+        "[search]\nmax_results = 0",
+        "[search]\nmax_results = 11",
+        "[search]\ntimeout_seconds = 0",
+        "[search]\nunknown_option = true",
     ],
 )
 def test_invalid_config_is_rejected(tmp_path: Path, text: str) -> None:
@@ -170,6 +178,52 @@ def test_knowledge_defaults_and_overrides(
     assert overridden.knowledge.chunk_chars == 2000
     assert not overridden.knowledge.ocr_enabled
     assert overridden.knowledge.ocr_dpi == 180
+
+
+def test_search_is_off_by_default_and_accepts_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    default = load_server_config(path)
+    assert not default.search.enabled
+    assert default.search.provider == "tavily"
+    assert default.search.api_key_env == "TAVILY_API_KEY"
+    assert default.search.base_url == "https://api.tavily.com"
+    assert default.search.timeout_seconds == 15.0
+    assert default.search.max_results == 8
+    assert default.search.max_read_chars == 12_000
+    assert default.search.max_calls_per_turn == 6
+    assert default.search.cache_ttl_seconds == 1_800
+
+    path.write_text(
+        "[search]\n"
+        "enabled = true\n"
+        'base_url = "http://127.0.0.1:9999/"\n'
+        "timeout_seconds = 30\n"
+        "max_results = 4\n"
+        "max_read_chars = 4000\n"
+        "max_calls_per_turn = 2\n"
+        "cache_ttl_seconds = 0\n"
+    )
+    configured = load_server_config(path)
+    assert configured.search.enabled
+    assert configured.search.base_url == "http://127.0.0.1:9999/"
+    assert configured.search.timeout_seconds == 30.0
+    assert configured.search.max_results == 4
+    assert configured.search.max_read_chars == 4000
+    assert configured.search.max_calls_per_turn == 2
+    assert configured.search.cache_ttl_seconds == 0
+
+    monkeypatch.setenv("CAIRN_SEARCH_ENABLED", "false")
+    monkeypatch.setenv("CAIRN_SEARCH_MAX_RESULTS", "6")
+    overridden = load_server_config(path)
+    assert not overridden.search.enabled
+    assert overridden.search.max_results == 6
+
+    monkeypatch.setenv("CAIRN_SEARCH_MAX_RESULTS", "many")
+    with pytest.raises(ValueError, match=r"search\.max_results"):
+        load_server_config(path)
 
 
 @pytest.mark.parametrize("location", ["workspace", "worktrees", "symlink"])

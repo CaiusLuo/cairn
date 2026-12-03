@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import secrets
 import socket
@@ -31,6 +32,7 @@ from cairn.agent.models.runtime import (
     ProviderRuntime,
     build_provider_runtime,
 )
+from cairn.agent.tools.base import Tool
 from cairn.agent.tracing.tracer import Tracer
 from cairn.agent.workspace.lease import WorkspaceLease
 from cairn.channels.adapter import ChannelAdapterRegistry
@@ -50,6 +52,7 @@ from cairn.development.board.store import TaskBoardStore
 from cairn.development.catalogue import RuntimeCatalogue
 from cairn.development.execution.runtime import ServiceExecution
 from cairn.development.service import TaskService
+from cairn.integrations.search import SearchOptions, build_search_tools
 from cairn.integrations.wechat.delivery import WechatDeliveryCoordinator
 from cairn.interfaces.web.app import create_app
 from cairn.interfaces.web.assets import default_web_root, require_web_assets
@@ -76,9 +79,11 @@ from cairn.server.client import read_runtime_token as read_token
 from cairn.server.config import (
     DEFAULT_KNOWLEDGE,
     DEFAULT_REVIEW,
+    DEFAULT_SEARCH,
     DEFAULT_SERVICES,
     KnowledgeConfig,
     ReviewConfig,
+    SearchConfig,
     ServerConfig,
     Services,
     load_server_config,
@@ -118,6 +123,8 @@ def runtime_app(
     services: Services = DEFAULT_SERVICES,
     review: ReviewConfig = DEFAULT_REVIEW,
     knowledge: KnowledgeConfig = DEFAULT_KNOWLEDGE,
+    search: SearchConfig = DEFAULT_SEARCH,
+    offline: bool = False,
     config_file: Path | None = None,
     provider_approval: Path | None = None,
     protected_paths: tuple[Path, ...] = (),
@@ -128,6 +135,31 @@ def runtime_app(
         embedding_key = os.environ.get(knowledge.embedding_key_env)
         if embedding_key:
             sensitive_values = (*sensitive_values, embedding_key)
+    search_tools: tuple[Tool, ...] = ()
+    search_key = ""
+    if search.api_key_env:
+        secret_env_keys |= {search.api_key_env}
+        search_key = os.environ.get(search.api_key_env, "")
+        if search_key:
+            sensitive_values = (*sensitive_values, search_key)
+    if search.enabled and not offline:
+        if search_key:
+            search_tools = build_search_tools(
+                SearchOptions(
+                    api_key=search_key,
+                    base_url=search.base_url,
+                    timeout_seconds=search.timeout_seconds,
+                    max_results=search.max_results,
+                    max_read_chars=search.max_read_chars,
+                    max_calls_per_turn=search.max_calls_per_turn,
+                    cache_ttl_seconds=search.cache_ttl_seconds,
+                )
+            )
+        else:
+            logging.getLogger(__name__).warning(
+                "search.enabled is set but %s is empty; web search tools are off",
+                search.api_key_env,
+            )
     catalogue = RuntimeCatalogue(database, sensitive_values=(token, *sensitive_values))
     try:
         execution = ServiceExecution(
@@ -303,6 +335,7 @@ def runtime_app(
             knowledge_store=knowledge_store,
             document_store=document_store,
             knowledge_embedder=knowledge_embedder,
+            search_tools=search_tools,
             services=services,
             review=review,
             config_file=config_file,
@@ -631,6 +664,8 @@ def run_server(config: ServerConfig) -> None:
             services=config.services,
             review=config.review,
             knowledge=config.knowledge,
+            search=config.search,
+            offline=config.offline,
             config_file=config.config_file,
             provider_approval=config.provider_approval,
             protected_paths=tuple(

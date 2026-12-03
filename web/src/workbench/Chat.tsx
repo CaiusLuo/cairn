@@ -7,6 +7,7 @@ import { Badge, Drawer, Markdown, Outputs, Timeline } from "./evidence";
 import { CairnMark } from "./Brand";
 import { Icon } from "./Icon";
 import { KnowledgeSources } from "./KnowledgeSources";
+import { WebSources } from "./WebSources";
 import { BrandIntro, shortcuts } from "./Home";
 import { href } from "./Shell";
 import { useEventLog } from "./execution";
@@ -123,7 +124,7 @@ export function Chat({ id, initialMode, config, navigate, onSubmit }: {
   const run = acknowledged && observed?.run_id !== acknowledged.run_id &&
     (!observed?.created_at || (acknowledged.created_at ?? "") > observed.created_at) ? acknowledged : observed;
   const active = Boolean(run && isActive(run.status));
-  const history = useResource<Message[]>(id ? `conversations/${encodeURIComponent(id)}/history?include=knowledge` : null);
+  const history = useResource<Message[]>(id ? `conversations/${encodeURIComponent(id)}/history?include=sources` : null);
   const stream = useRunStream(run);
   const [draft, setDraft] = useState("");
   const [draftSource, setDraftSource] = useState<(KnowledgeSource & { offset: number }) | null>(null);
@@ -404,11 +405,12 @@ export function Chat({ id, initialMode, config, navigate, onSubmit }: {
       <div className="wb-transcript-inner">
         {!detail.data && !detail.error && <p className="wb-muted">正在读取对话…</p>}
         {messages.map((message, index) => {
-          const content = message.knowledge ? <div className="wb-message-with-sources">
+          const content = message.knowledge || message.web ? <div className="wb-message-with-sources">
             <Markdown text={message.content!}/>
-            <KnowledgeSources card={message.knowledge} onAsk={askAboutSource}/>
+            {message.knowledge && <KnowledgeSources card={message.knowledge} onAsk={askAboutSource}/>}
+            {message.web && <WebSources card={message.web}/>}
           </div> : <Markdown text={message.content!}/>;
-          return <article key={message.knowledge?.run_id ?? index} className={`wb-message ${message.role}`}>
+          return <article key={message.knowledge?.run_id ?? message.web?.run_id ?? index} className={`wb-message ${message.role}`}>
             {message.role === "assistant" && <CairnMark size={22}/>}
             {message.role === "user"
               ? <><div className="wb-message-bubble">{content}</div><CopyButton text={message.content!} label="复制提问"/></>

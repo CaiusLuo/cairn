@@ -156,3 +156,73 @@ def test_trace_persistence_failure_is_a_stable_visible_fact() -> None:
     assert data["error_code"] == "sink_failed"
     assert data["turn_ms"] == 15.5
     assert "persistence_error" not in data
+
+
+def test_web_sources_are_projected_only_when_requested() -> None:
+    stdout = json.dumps(
+        {
+            "status": "ok",
+            "results": [
+                {
+                    "title": "Release notes",
+                    "url": "https://example.com/notes",
+                    "snippet": "What changed",
+                    "published_at": "2026-01-02",
+                },
+                {"title": "Bad", "url": "javascript:alert(1)"},
+                {"title": "Duplicate", "url": "https://example.com/notes"},
+            ],
+        }
+    )
+    event = Event(
+        type="tool_result",
+        data={"tool": "web_search", "exit_code": 0, "stdout": stdout},
+    )
+    assert "web_sources" not in project_event(event)
+    projected = project_event(event, include_web_sources=True)
+    assert projected["web_sources"] == [
+        {
+            "title": "Release notes",
+            "url": "https://example.com/notes",
+            "snippet": "What changed",
+            "published_at": "2026-01-02",
+        }
+    ]
+
+
+def test_web_read_projects_a_citation_but_not_page_text() -> None:
+    page = "UNTRUSTED-PAGE-TEXT " * 100
+    event = Event(
+        type="tool_result",
+        data={
+            "tool": "web_read",
+            "exit_code": 0,
+            "stdout": json.dumps(
+                {
+                    "status": "ok",
+                    "url": "https://example.com/page",
+                    "title": "Page",
+                    "content": page,
+                }
+            ),
+        },
+    )
+    projected = project_event(event, include_web_sources=True)
+    assert projected["web_sources"] == [
+        {"url": "https://example.com/page", "title": "Page"}
+    ]
+    assert "UNTRUSTED-PAGE-TEXT" not in json.dumps(projected)
+
+
+def test_failed_web_tool_results_are_not_citations() -> None:
+    stdout = json.dumps(
+        {
+            "status": "ok",
+            "results": [{"title": "A", "url": "https://example.com/a"}],
+        }
+    )
+    event = Event(
+        type="tool_result",
+        data={"tool": "web_search", "exit_code": 1, "stdout": stdout},
+    )
+    assert "web_sources" not in project_event(event, include_web_sources=True)

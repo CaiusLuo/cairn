@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from cairn.agent.harness import Agent
 from cairn.agent.models.selection import ModelRef
 from cairn.agent.skills import layered_skills
+from cairn.agent.tools.base import Tool
 from cairn.agent.tools.skill import ReadSkillResourceTool, ReadSkillTool
 from cairn.development.board.commands import TaskBoardController
 from cairn.development.board.service import TaskBoardService
@@ -28,6 +29,7 @@ from cairn.development.catalogue import RuntimeTask
 from cairn.development.execution.headless import HeadlessResult, HeadlessStatus
 from cairn.development.execution.runtime import ServiceExecution
 from cairn.development.service import TaskService, TaskSubmissionForbidden
+from cairn.integrations.search import SEARCH_POLICY
 from cairn.integrations.wechat.session import WechatSessionController
 from cairn.knowledge.document_store import DocumentStore
 from cairn.knowledge.embeddings import EmbeddingClient
@@ -95,6 +97,7 @@ class ServerControls:
     knowledge_store: KnowledgeStore | None = None
     document_store: DocumentStore | None = None
     knowledge_embedder: EmbeddingClient | None = None
+    search_tools: tuple[Tool, ...] = ()
 
     def __init__(
         self,
@@ -114,6 +117,7 @@ class ServerControls:
         knowledge_store: KnowledgeStore | None = None,
         document_store: DocumentStore | None = None,
         knowledge_embedder: EmbeddingClient | None = None,
+        search_tools: tuple[Tool, ...] = (),
         services: Services = DEFAULT_SERVICES,
         review: ReviewConfig = DEFAULT_REVIEW,
         config_file: Path | None = None,
@@ -123,6 +127,7 @@ class ServerControls:
         self.knowledge_store = knowledge_store
         self.document_store = document_store
         self.knowledge_embedder = knowledge_embedder
+        self.search_tools = search_tools
         self.review = review
         self.config_file = config_file
         self.workspace = workspace.resolve()
@@ -1100,6 +1105,13 @@ class ServerControls:
                     "document_read for the extracted text and cite documents "
                     "by document_id and chunk_id."
                 )
+        # Public search carries no private data, so every admitted sender gets
+        # it. The host enables it once in config; the provider key never enters
+        # the model context.
+        if self.search_tools:
+            for tool in self.search_tools:
+                agent.tools.register_tool(tool)
+            agent.system_prompt += "\n\n" + SEARCH_POLICY
         if personal and self.services.schedule:
             for kind in (ScheduleCreateTool, ScheduleListTool, ScheduleManageTool):
                 agent.tools.register_tool(

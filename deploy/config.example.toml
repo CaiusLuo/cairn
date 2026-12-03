@@ -51,6 +51,20 @@ ocr_max_pages = 30
 ocr_dpi = 200
 ocr_max_seconds = 120
 
+[search]
+# Opt-in public web_search/web_read through Tavily. The key is read from the
+# environment variable named below; with enabled = true and an empty key the
+# server still starts and simply offers no web tools.
+enabled = false
+provider = "tavily"
+api_key_env = "TAVILY_API_KEY"
+base_url = "https://api.tavily.com"
+timeout_seconds = 15.0
+max_results = 8
+max_read_chars = 12000
+max_calls_per_turn = 6
+cache_ttl_seconds = 1800
+
 [logging]
 level = "info"
 access_log = true

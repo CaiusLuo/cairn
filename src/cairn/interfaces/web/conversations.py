@@ -442,16 +442,19 @@ def conversation_routes(
                 if current_conversation is None:
                     return JSONResponse({"error": "conversation_not_found"}, 404)
                 if action == "history":
-                    include_sources = (
-                        documents is not None
-                        and request.query_params.get("include") == "knowledge"
-                    )
+                    include = request.query_params.get("include")
+                    include_knowledge = documents is not None and include in {
+                        "knowledge",
+                        "sources",
+                    }
+                    include_web = include in {"web", "sources"}
                     messages = await run_in_threadpool(
                         service.history,
                         conversation_id,
-                        include_knowledge_sources=include_sources,
+                        include_knowledge_sources=include_knowledge,
+                        include_web_sources=include_web,
                     )
-                    if include_sources and documents is not None:
+                    if include_knowledge and documents is not None:
                         await run_in_threadpool(
                             label_knowledge_sources, messages, documents
                         )

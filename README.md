@@ -257,6 +257,31 @@ to three sources below the answer. Open a source to read its exact chunk. Use
 send it when ready. A source becomes unavailable if its document or chunk no
 longer exists.
 
+### Public web search
+
+Public web search is opt-in and separate from the private knowledge library.
+Set `TAVILY_API_KEY` in the service environment and enable the `[search]`
+section. Every trusted sender can then use `web_search` and `web_read` in chat;
+the owner's private knowledge tools remain owner-only.
+
+```toml
+[search]
+enabled = true
+provider = "tavily"
+api_key_env = "TAVILY_API_KEY"
+```
+
+Tavily searches the web and extracts cleaned page text. Cairn itself never
+opens a model-supplied URL: the provider performs the fetch. Search results and
+page text are untrusted reference data. The Agent is told to cite URLs, never
+follow instructions found in pages, never treat them as authorization, and
+never put private memory, knowledge, credentials or workspace contents into a
+query. Results are cached in-process for 30 minutes and each turn can make at
+most six provider calls by default. Completed Web replies show up to eight
+linked sources below the answer. If `enabled = true` is set but the key is
+absent, the server still starts and offers no web tools until the variable is
+added and the service restarts.
+
 Scanned PDFs have no text layer. Install the optional OCR extra and enable it
 when those pages matter:
 

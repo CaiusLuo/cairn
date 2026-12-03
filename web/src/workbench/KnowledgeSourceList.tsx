@@ -7,7 +7,7 @@ type SourcesListProps = {
 };
 
 export function SourcesList({ sources, onOpen }: SourcesListProps) {
-  return <section className="wb-knowledge-sources" aria-label="知识库检索来源">
+  return <section className="wb-sources" aria-label="知识库检索来源">
     <h3><Icon name="doc" size={15}/>知识库检索来源</h3>
     <ul role="list">{sources.map(source => <li key={source.chunk_id}>
       <div>
