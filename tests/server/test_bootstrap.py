@@ -17,7 +17,7 @@ from cairn.agent.models.runtime import build_provider_runtime
 from cairn.agent.models.selection import ModelConfig, ProviderConfig
 from cairn.integrations.wechat.state import WechatServeLock
 from cairn.server import bootstrap
-from cairn.server.config import KnowledgeConfig
+from cairn.server.config import DEFAULT_SEARCH, KnowledgeConfig
 from tests.support.git import initialize_repository
 from tests.support.pg import database_for
 from tests.support.server_process import ROOT, ServerProcess
@@ -350,7 +350,11 @@ def test_dedicated_embedding_credential_is_in_runtime_secret_policy(
             knowledge=KnowledgeConfig(embedding_key_env=key_name),
         )
 
-    assert captured["secret_env_keys"] == {"CAIRN_TEST_CHAT_KEY", key_name}
+    assert captured["secret_env_keys"] == {
+        "CAIRN_TEST_CHAT_KEY",
+        key_name,
+        DEFAULT_SEARCH.api_key_env,
+    }
     assert captured["sensitive_values"] == ("fake-token", "fake-chat-key", key)
 
 
